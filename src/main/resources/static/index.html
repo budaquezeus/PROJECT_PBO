@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Space Shooter: Custom Edition</title>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background-color: #1a1a1a; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: 'Courier New', Courier, monospace; }
+        
+        .game-screen { 
+            position: relative; 
+            width: 360px; 
+            height: 640px; 
+            /* Ganti background.jpg dengan nama file background kamu */
+            background: url('background.jpg') center center / cover; 
+            background-color: #ffffff; /* Fallback warna */
+            border: 10px solid #333; 
+            border-radius: 15px; 
+            overflow: hidden; 
+        }
+
+        .player-plane { 
+            position: absolute; 
+            width: 90px; 
+            height: 90px; 
+            z-index: 5; 
+            object-fit: contain; /* Menjaga rasio gambar */
+        }
+
+        .enemy { 
+            position: absolute; 
+            width: 80px; 
+            height: 80px; 
+            z-index: 4; 
+            object-fit: contain;
+        }
+
+        .laser { position: absolute; width: 4px; height: 50px; background: #ffffff; box-shadow: 0 0 10px #000000; border-radius: 2px; }
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+        #score-text { position: absolute; top: 15px; left: 15px; color: #ffff00; font-size: 20px; font-weight: bold; text-shadow: 2px 2px #000; }
+        #leaderboard { position: absolute; top: 15px; right: 15px; background: rgba(0,0,0,0.8); color: #00ffcc; padding: 10px; border-radius: 5px; font-size: 11px; border: 1px solid #00ffcc; }
+        .game-over-screen { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: none; flex-direction: column; justify-content: center; align-items: center; color: white; z-index: 100; text-align: center; }
+    </style>
+</head>
+<body>
+
+    <div class="game-screen" id="screen">
+        <div id="ui-layer">
+            <div id="score-text">SCORE: 0</div>
+            <div id="leaderboard">
+                <strong>TOP RANK</strong>
+                <ul id="score-list" style="list-style:none; padding:0; margin:5px 0;"></ul>
+            </div>
+        </div>
+
+        <!-- Gunakan tag <img> untuk file lokal kamu -->    
+        <img src="pesawat.jpg" id="player" class="player-plane" alt="Player">
+
+        <div id="game-over" class="game-over-screen">
+            <h1 style="color: #ff4444;">MISSION FAILED</h1>
+            <p id="final-score-text">Final Score: 0</p>
+            <button onclick="location.reload()" style="padding: 10px 20px; cursor: pointer;">RESTART</button>
+        </div>
+    </div>
+
+    <script>
+        const player = document.getElementById('player');
+        const screen = document.getElementById('screen');
+        const scoreText = document.getElementById('score-text');
+        const gameOverScreen = document.getElementById('game-over');
+        
+        let score = 0;
+        let isGameOver = false;
+
+        window.onload = () => {
+            updateLeaderboard();
+            fetch('/api/engine/status').then(res => res.json()).then(s => {
+                player.style.left = s.x + 'px';
+                player.style.top = s.y + 'px';
+            });
+            spawnEnemy();
+        };
+
+        function shoot() {
+            if(isGameOver) return;
+            const laser = document.createElement('div');
+            laser.className = 'laser';
+            laser.style.left = (player.offsetLeft + (player.offsetWidth / 2) - 2) + 'px';
+            laser.style.top = (player.offsetTop - 10) + 'px';
+            screen.appendChild(laser);
+
+            let moveLaser = setInterval(() => {
+                laser.style.top = (laser.offsetTop - 10) + 'px';
+                document.querySelectorAll('.enemy').forEach(enemy => {
+                    if (isColliding(laser, enemy)) {
+                        enemy.remove();
+                        laser.remove();
+                        clearInterval(moveLaser);
+                        score += 100;
+                        scoreText.innerText = `SCORE: ${score}`;
+                    }
+                });
+                if(laser.offsetTop < 0) { laser.remove(); clearInterval(moveLaser); }
+            }, 20);
+        }
+
+        function spawnEnemy() {
+            if(isGameOver) return;
+            // Gunakan tag <img> untuk musuh
+            const enemy = document.createElement('img');
+            enemy.src = 'fitri.jpg'; 
+            enemy.className = 'enemy';
+            enemy.style.left = Math.random() * (360 - 50) + 'px';
+            enemy.style.top = '-60px';
+            screen.appendChild(enemy);
+
+            let moveEnemy = setInterval(() => {
+                if(isGameOver) { clearInterval(moveEnemy); return; }
+                enemy.style.top = (enemy.offsetTop + 3) + 'px';
+
+                if(enemy.offsetTop > 640) {
+                    triggerGameOver();
+                    clearInterval(moveEnemy);
+                }
+            }, 30);
+
+            setTimeout(spawnEnemy, 2000);
+        }
+
+        function triggerGameOver() {
+            if(isGameOver) return;
+            isGameOver = true;
+            gameOverScreen.style.display = 'flex';
+            document.getElementById('final-score-text').innerText = `Final Score: ${score}`;
+
+            fetch('/api/scores/submit', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    username: "Player_" + Math.floor(Math.random() * 100),
+                    score: score
+                })
+            }).then(() => updateLeaderboard());
+        }
+
+        function isColliding(a, b) {
+            let aRect = a.getBoundingClientRect();
+            let bRect = b.getBoundingClientRect();
+            return !(aRect.top > bRect.bottom || aRect.bottom < bRect.top || aRect.right < bRect.left || aRect.left > bRect.right);
+        }
+
+        function updateLeaderboard() {
+            fetch('/api/scores/leaderboard').then(res => res.json()).then(data => {
+                document.getElementById('score-list').innerHTML = data.slice(0, 5).map(s => `<li>${s.username}: ${s.score}</li>`).join('');
+            });
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if(isGameOver) return;
+            const key = e.key.toUpperCase();
+            if(['W','A','S','D'].includes(key)) {
+                fetch(`/api/engine/move?direction=${key}`, {method:'POST'})
+                    .then(r => r.json()).then(s => { 
+                        player.style.left = s.x + 'px'; 
+                        player.style.top = s.y + 'px'; 
+                    });
+            }
+            if(e.code === 'Space') shoot();
+        });
+    </script>
+</body>
+</html>
